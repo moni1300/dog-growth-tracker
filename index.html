@@ -16,6 +16,7 @@
   </div></header>
   <main id="top" class="shell">
     <div class="intro"><h1>犬の成長ノート</h1><p>体重・食事・体型の変化を、ひとつのノートに。</p></div>
+    <section class="card dog-switch"><label>記録する愛犬<select id="dog-select"></select></label><button id="add-dog" class="quiet" type="button">＋ 愛犬を追加</button></section>
     <div class="dashboard">
       <section class="card profile">
         <h2 id="dog-name">愛犬のプロフィール</h2>
@@ -68,7 +69,7 @@
     </div>
     <section class="card backup">
       <h2>データ管理</h2>
-      <p>記録はこのブラウザに保存されます。CSVで犬のプロフィールと成長記録をバックアップできます。</p>
+      <p>記録はこのブラウザに保存されます。CSVで選択中の愛犬のプロフィールと成長記録をバックアップできます。</p>
       <div class="actions">
         <button id="export" type="button" class="quiet">CSVエクスポート</button>
         <button id="import" type="button" class="quiet">CSVインポート</button>
