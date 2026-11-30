@@ -18,6 +18,8 @@ let pending = false;
 const dogSelect = element('dog-select');
 let editingDate = null;
 let storageReady = true;
+let loadedRaw = null;
+let loadGeneration = 0;
 let themeOverride = null;
 
 function readState(raw) {
@@ -28,6 +30,7 @@ function readState(raw) {
 }
 
 function loadCollection(raw) {
+  loadGeneration++;
   if (raw === null) {
     const old = readState(localStorage.getItem(legacyKey));
     dogs = old.dog ? [old] : [];
@@ -44,6 +47,7 @@ function loadCollection(raw) {
   }
   pending = false;
   state = dogs[active] ?? emptyState();
+  loadedRaw = raw;
 }
 try {
   themeOverride = localStorage.getItem(themeKey);
@@ -54,17 +58,21 @@ try {
 }
 
 function commit(next, restore = false) {
-  if (!storageReady && !restore) throw new Error('保存データを読み込めないため、変更を保存できません。');
+  if (!storageReady) throw new Error('保存データを読み込めないため、変更を保存できません。');
   try {
+    if (localStorage.getItem(stateKey) !== loadedRaw) throw new Error('別のタブで変更されました。再読み込みして確認してください。');
     const updated = dogs.slice();
     const index = active < 0 ? updated.length : active;
     updated[index] = next;
-    localStorage.setItem(stateKey, JSON.stringify({dogs: updated, active: index}));
+    const raw = JSON.stringify({dogs: updated, active: index});
+    localStorage.setItem(stateKey, raw);
+    loadedRaw = raw;
+    loadGeneration++;
     dogs = updated;
     active = index;
     pending = false;
   } catch {
-    throw new Error('端末に保存できませんでした。ブラウザの設定と空き容量を確認してください。');
+    throw new Error('端末に保存できませんでした。別のタブの変更、ストレージ設定、空き容量を確認してください。');
   }
   state = next;
   storageReady = true;
@@ -310,9 +318,12 @@ fileInput.addEventListener('change', async () => {
   button.disabled = true;
   try {
     const selectedAtStart = active;
+    const generationAtStart = loadGeneration;
     const next = GrowthData.importCsv(await file.text(), GrowthData.today());
-    if (active !== selectedAtStart) throw new Error('愛犬の選択が変わりました。もう一度読み込んでください。');
-    if ((state.dog || !storageReady) && !confirm('選択中の愛犬のプロフィールと記録をCSVの内容に置き換えますか？ 別の愛犬として取り込む場合はキャンセルして愛犬を追加してください。')) {
+    if (active !== selectedAtStart || loadGeneration !== generationAtStart) throw new Error('愛犬の選択が変わりました。もう一度読み込んでください。');
+    if (!storageReady) throw new Error('既存の保存データを保護するため、読み込みエラーを解決してから復元してください。');
+    if (state.dog && (state.dog.name !== next.dog.name || state.dog.birth !== next.dog.birth)) throw new Error('別の愛犬のCSVです。愛犬を追加してから取り込んでください。');
+    if (state.dog && !confirm('選択中の愛犬のプロフィールと記録をCSVの内容に置き換えますか？ 別の愛犬として取り込む場合はキャンセルして愛犬を追加してください。')) {
       status.textContent = 'インポートを取り消しました。';
       return;
     }
@@ -329,9 +340,10 @@ fileInput.addEventListener('change', async () => {
 });
 
 window.addEventListener('storage', event => {
-  if (event.key !== stateKey && event.key !== null) return;
+  if (event.key !== stateKey && event.key !== legacyKey && event.key !== null) return;
+  if (event.key === legacyKey && loadedRaw !== null) return;
   try {
-    loadCollection(event.key === null ? null : event.newValue);
+    loadCollection(localStorage.getItem(stateKey));
     storageReady = true;
     resetEntry();
     render();
@@ -346,6 +358,7 @@ dogSelect.addEventListener('change', () => {
   const index = Number(dogSelect.value);
   if (!Number.isInteger(index) || index < 0 || index >= dogs.length) return;
   active = index;
+  loadGeneration++;
   pending = false;
   state = dogs[index];
   resetEntry();
@@ -355,6 +368,7 @@ dogSelect.addEventListener('change', () => {
 element('add-dog').addEventListener('click', () => {
   if (!storageReady) { element('data-status').textContent = '先に保存データを復元してください。'; return; }
   active = -1;
+  loadGeneration++;
   pending = true;
   state = emptyState();
   resetEntry();
