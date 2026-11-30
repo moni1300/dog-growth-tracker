@@ -74,3 +74,6 @@ button:disabled { cursor: default; opacity: .55; }
   .trend { min-height: 15rem; }
 }
 @media (max-width: 23rem) { .fields { grid-template-columns: 1fr; } }
+
+.dog-switch { display:flex; align-items:end; flex-wrap:wrap; gap:.75rem; margin-bottom:1rem; }
+.dog-switch label { flex:1; min-width:10rem; }
