@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="愛犬の体重・食事・体型を端末に記録する成長ノート">
   <title>犬の成長ノート | MONIO LAB</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=1.1">
   <script defer src="data.js"></script>
-  <script defer src="app.js"></script>
+  <script defer src="app.js?v=1.1"></script>
 </head>
 <body>
   <header><div class="shell bar">
@@ -15,7 +15,10 @@
     <button id="theme" class="quiet" type="button" aria-pressed="false">ダークモード</button>
   </div></header>
   <main id="top" class="shell">
-    <div class="intro"><h1>犬の成長ノート</h1><p>体重・食事・体型の変化を、ひとつのノートに。</p></div>
+    <div class="intro">
+      <div><h1>犬の成長ノート</h1><p>体重・食事・体型の変化を、ひとつのノートに。</p></div>
+      <img class="mascot" src="assets/mini-chapiko.webp" width="56" height="56" alt="ミニちゃぴこ">
+    </div>
     <section class="card dog-switch"><label>記録する愛犬<select id="dog-select"></select></label><button id="add-dog" class="quiet" type="button">＋ 愛犬を追加</button></section>
     <div class="dashboard">
       <section class="card profile">
