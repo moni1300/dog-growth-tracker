@@ -4,15 +4,23 @@ const element = id => document.getElementById(id);
 const profileForm = element('profile-form');
 const recordForm = element('record-form');
 const canvas = element('chart');
-const stateKey = 'monio-lab.growth.v1';
+const legacyKey = 'monio-lab.growth.v1';
+const stateKey = 'monio-lab.growth.v2';
 const themeKey = 'monio-lab.theme';
 const systemTheme = matchMedia('(prefers-color-scheme: dark)');
 const emptyState = () => ({ dog: null, records: [] });
 const displayDate = date => date.replaceAll('-', '/');
 const displayNumber = value => value.toLocaleString('ja-JP', { maximumFractionDigits: 3 });
 let state = emptyState();
+let dogs = [];
+let active = -1;
+let pending = false;
+const dogSelect = element('dog-select');
 let editingDate = null;
 let storageReady = true;
+let loadedRaw = null;
+let loadedLegacy = null;
+let loadGeneration = 0;
 let themeOverride = null;
 
 function readState(raw) {
@@ -22,23 +30,63 @@ function readState(raw) {
   return GrowthData.importCsv(GrowthData.exportCsv(saved), '9999-12-31');
 }
 
+function loadCollection(raw) {
+  loadGeneration++;
+  if (raw === null) {
+    loadedLegacy = localStorage.getItem(legacyKey);
+    const old = readState(loadedLegacy);
+    dogs = old.dog ? [old] : [];
+    active = dogs.length ? 0 : -1;
+  } else {
+    const saved = JSON.parse(raw);
+    if (!Array.isArray(saved.dogs) || !saved.dogs.length || !Number.isInteger(saved.active) || saved.active < 0 || saved.active >= saved.dogs.length) throw new Error('保存形式が不正です。');
+    const validated = saved.dogs.map(item => {
+      if (!item.dog) throw new Error('プロフィールがありません。');
+      return readState(JSON.stringify(item));
+    });
+    dogs = validated;
+    active = saved.active;
+  }
+  pending = false;
+  state = dogs[active] ?? emptyState();
+  loadedRaw = raw;
+}
 try {
   themeOverride = localStorage.getItem(themeKey);
-  state = readState(localStorage.getItem(stateKey));
+  loadCollection(localStorage.getItem(stateKey));
 } catch {
   storageReady = false;
-  element('data-status').textContent = '保存データを読み込めませんでした。ブラウザのストレージ設定を確認するか、CSVバックアップを選んで復元してください。';
+  element('data-status').textContent = '保存データを読み込めませんでした。既存データを保護するため変更を停止しました。ブラウザのストレージ設定を確認して再読み込みしてください。';
 }
 
-function commit(next, restore = false) {
-  if (!storageReady && !restore) throw new Error('保存データを読み込めないため、変更を保存できません。');
-  try {
-    localStorage.setItem(stateKey, JSON.stringify(next));
-  } catch {
-    throw new Error('端末に保存できませんでした。ブラウザの設定と空き容量を確認してください。');
+async function commit(next) {
+  const generation = loadGeneration;
+  function save() {
+    if (!storageReady) throw new Error('保存データを読み込めないため、変更を保存できません。');
+    if (generation !== loadGeneration ||
+        localStorage.getItem(stateKey) !== loadedRaw ||
+        (loadedRaw === null && localStorage.getItem(legacyKey) !== loadedLegacy)) {
+      throw new Error('記録または愛犬の選択が変わりました。内容を確認してから保存してください。');
+    }
+    const updated = dogs.slice();
+    const index = active < 0 ? updated.length : active;
+    updated[index] = next;
+    const raw = JSON.stringify({ dogs: updated, active: index });
+    try {
+      localStorage.setItem(stateKey, raw);
+    } catch {
+      throw new Error('端末に保存できませんでした。ブラウザの設定と空き容量を確認してください。');
+    }
+    loadedRaw = raw;
+    loadGeneration++;
+    dogs = updated;
+    active = index;
+    pending = false;
+    state = next;
   }
-  state = next;
-  storageReady = true;
+
+  if (navigator.locks) await navigator.locks.request(stateKey, save);
+  else save();
 }
 
 function applyTheme() {
@@ -76,6 +124,9 @@ function updateDates() {
 }
 
 function render() {
+  dogSelect.replaceChildren(...dogs.map((item, i) => new Option(item.dog.name, String(i))));
+  if (active < 0) dogSelect.add(new Option(pending ? '新しい愛犬' : '未登録', '-1'));
+  dogSelect.value = String(active);
   const { dog, records } = state;
   element('dog-name').textContent = dog?.name ?? '愛犬のプロフィール';
   element('dog-details').textContent = dog
@@ -123,10 +174,10 @@ function historyRow(record) {
   remove.className = 'quiet';
   remove.textContent = '削除';
   remove.setAttribute('aria-label', time.textContent + 'の記録を削除');
-  remove.addEventListener('click', () => {
+  remove.addEventListener('click', async () => {
     if (!confirm(time.textContent + 'の記録を削除しますか？')) return;
     try {
-      commit({ ...state, records: state.records.filter(item => item.date !== record.date) });
+      await commit({ ...state, records: state.records.filter(item => item.date !== record.date) });
       if (editingDate === record.date) resetEntry();
       render();
       element('record-status').textContent = '記録を削除しました。';
@@ -150,12 +201,16 @@ function resetEntry() {
 
 element('cancel-edit').addEventListener('click', resetEntry);
 
-profileForm.addEventListener('submit', event => {
+profileForm.addEventListener('submit', async event => {
   event.preventDefault();
   try {
     const dog = GrowthData.profile(Object.fromEntries(new FormData(profileForm)), GrowthData.today());
     if (state.records.some(record => record.date < dog.birth)) throw new Error('生年月日が既存の記録日より後になっています。');
-    commit({ ...state, dog });
+    if (dogs.some((item, index) => index !== active &&
+        ['name', 'birth', 'sex', 'breed'].every(field => item.dog[field] === dog[field]))) {
+      throw new Error('同じプロフィールの愛犬が登録されています。');
+    }
+    await commit({ ...state, dog });
     render();
     element('profile-status').textContent = 'プロフィールを保存しました。';
   } catch (error) {
@@ -163,7 +218,7 @@ profileForm.addEventListener('submit', event => {
   }
 });
 
-recordForm.addEventListener('submit', event => {
+recordForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (!state.dog) return;
   try {
@@ -171,7 +226,7 @@ recordForm.addEventListener('submit', event => {
     if (record.date !== editingDate && state.records.some(item => item.date === record.date)) {
       throw new Error('この日の記録があります。履歴から編集してください。');
     }
-    commit({ ...state, records: [...state.records.filter(item => item.date !== editingDate), record] });
+    await commit({ ...state, records: [...state.records.filter(item => item.date !== editingDate), record] });
     resetEntry();
     render();
     element('record-status').textContent = '記録を保存しました。';
@@ -200,11 +255,12 @@ function drawChart() {
   if (!context || !width || !height) return;
   context.scale(scale, scale);
 
-  const [minimum, maximum] = points.reduce(([low, high], { weight }) =>
-    [Math.min(low, weight), Math.max(high, weight)], [Infinity, -Infinity]);
-  const padding = Math.max((maximum - minimum) * 0.12, 0.005);
-  const bottom = Math.max(0, minimum - padding);
-  const top = maximum + padding;
+  const maximum = points.reduce((highest, { weight }) => Math.max(highest, weight), 0);
+  const bottom = 0;
+  const target = Math.max(maximum * 1.05 / 4, 0.001);
+  const power = 10 ** Math.floor(Math.log10(target));
+  const step = ([1, 2, 2.5, 3, 4, 5, 10].find(n => n * power >= target) || 10) * power;
+  const top = step * 4;
   const start = GrowthData.timestamp(first.date);
   const end = GrowthData.timestamp(last.date);
   const left = 55;
@@ -258,7 +314,7 @@ element('export').addEventListener('click', () => {
   const url = URL.createObjectURL(file);
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'monio-lab-' + GrowthData.today() + '.csv';
+  link.download = 'monio-lab-' + state.dog.name.replace(/[\\/:*?"<>|]/g, '_') + '-' + GrowthData.today() + '.csv';
   document.body.append(link);
   link.click();
   link.remove();
@@ -275,12 +331,27 @@ fileInput.addEventListener('change', async () => {
   const button = element('import');
   button.disabled = true;
   try {
+    const selectedAtStart = active;
+    const generationAtStart = loadGeneration;
     const next = GrowthData.importCsv(await file.text(), GrowthData.today());
-    if ((state.dog || !storageReady) && !confirm('現在のプロフィールと記録をCSVの内容に置き換えますか？')) {
+    if (active !== selectedAtStart || loadGeneration !== generationAtStart) throw new Error('愛犬の選択が変わりました。もう一度読み込んでください。');
+    if (!storageReady) throw new Error('既存の保存データを保護するため、読み込みエラーを解決してから復元してください。');
+    if (state.dog && ['name', 'birth', 'sex', 'breed'].some(field => state.dog[field] !== next.dog[field])) throw new Error('別の愛犬のCSVです。愛犬を追加してから取り込んでください。');
+    if (!state.dog && dogs.some(item =>
+        ['name', 'birth', 'sex', 'breed'].every(field => item.dog[field] === next.dog[field]))) {
+      throw new Error('登録済みの愛犬です。選択してから取り込んでください。');
+    }
+    if (state.dog && !confirm(state.dog.name + 'の記録にCSVを取り込みますか？ 同じ日付の記録はCSVの内容で更新されます。')) {
       status.textContent = 'インポートを取り消しました。';
       return;
     }
-    commit(next, true);
+    if (state.dog) {
+      const recordsByDate = new Map(state.records.map(record => [record.date, record]));
+      for (const record of next.records) recordsByDate.set(record.date, record);
+      await commit({ dog: state.dog, records: [...recordsByDate.values()] });
+    } else {
+      await commit(next);
+    }
     resetEntry();
     render();
     status.textContent = next.records.length + '件の記録とプロフィールを読み込みました。';
@@ -293,9 +364,17 @@ fileInput.addEventListener('change', async () => {
 });
 
 window.addEventListener('storage', event => {
-  if (event.key !== stateKey && event.key !== null) return;
+  if (event.key !== stateKey && event.key !== legacyKey && event.key !== null) return;
+  if (event.key === legacyKey && loadedRaw !== null) return;
   try {
-    state = readState(event.newValue);
+    const selected = active;
+    const adding = pending;
+    loadCollection(localStorage.getItem(stateKey));
+    if (adding || (selected >= 0 && dogs[selected])) {
+      active = adding ? -1 : selected;
+      pending = adding;
+      state = dogs[active] ?? emptyState();
+    }
     storageReady = true;
     resetEntry();
     render();
@@ -306,6 +385,29 @@ window.addEventListener('storage', event => {
   }
 });
 
+dogSelect.addEventListener('change', () => {
+  const index = Number(dogSelect.value);
+  if (!Number.isInteger(index) || index < 0 || index >= dogs.length) return;
+  active = index;
+  loadGeneration++;
+  pending = false;
+  state = dogs[index];
+  resetEntry();
+  element('profile-status').textContent = '';
+  render();
+});
+element('add-dog').addEventListener('click', () => {
+  if (!storageReady) { element('data-status').textContent = '先に保存データを復元してください。'; return; }
+  active = -1;
+  loadGeneration++;
+  pending = true;
+  state = emptyState();
+  resetEntry();
+  element('profile-status').textContent = '';
+  render();
+  element('profile-editor').open = true;
+  profileForm.elements.name.focus();
+});
 resetEntry();
 render();
 applyTheme();
