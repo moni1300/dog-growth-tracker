@@ -19,6 +19,7 @@ const dogSelect = element('dog-select');
 let editingDate = null;
 let storageReady = true;
 let loadedRaw = null;
+let loadedLegacy = null;
 let loadGeneration = 0;
 let themeOverride = null;
 
@@ -32,7 +33,8 @@ function readState(raw) {
 function loadCollection(raw) {
   loadGeneration++;
   if (raw === null) {
-    const old = readState(localStorage.getItem(legacyKey));
+    loadedLegacy = localStorage.getItem(legacyKey);
+    const old = readState(loadedLegacy);
     dogs = old.dog ? [old] : [];
     active = dogs.length ? 0 : -1;
   } else {
@@ -60,7 +62,7 @@ try {
 function commit(next, restore = false) {
   if (!storageReady) throw new Error('保存データを読み込めないため、変更を保存できません。');
   try {
-    if (localStorage.getItem(stateKey) !== loadedRaw) throw new Error('別のタブで変更されました。再読み込みして確認してください。');
+    if (localStorage.getItem(stateKey) !== loadedRaw || (loadedRaw === null && localStorage.getItem(legacyKey) !== loadedLegacy)) throw new Error('別のタブで変更されました。再読み込みして確認してください。');
     const updated = dogs.slice();
     const index = active < 0 ? updated.length : active;
     updated[index] = next;
@@ -245,7 +247,7 @@ function drawChart() {
   const bottom = 0;
   const target = Math.max(maximum * 1.05 / 4, 0.001);
   const power = 10 ** Math.floor(Math.log10(target));
-  const step = ([1, 2, 2.5, 5, 10].find(n => n * power >= target) || 10) * power;
+  const step = ([1, 2, 2.5, 3, 4, 5, 10].find(n => n * power >= target) || 10) * power;
   const top = step * 4;
   const start = GrowthData.timestamp(first.date);
   const end = GrowthData.timestamp(last.date);
